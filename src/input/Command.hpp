@@ -4,9 +4,9 @@
 #include "components/MonsterTag.hpp"
 #include "components/Position.hpp"
 #include "ecs/World.hpp"
+#include "events/EventQueue.hpp"
 #include "systems/CollisionSystem.hpp"
 #include "systems/CombatSystem.hpp"
-#include "systems/MessageLog.hpp"
 #include "systems/MovementSystem.hpp"
 #include "world/Map.hpp"
 
@@ -14,9 +14,9 @@
 
 struct GameContext
 {
-    World*       world = nullptr;
-    Map*         map   = nullptr;
-    MessageLog*  log   = nullptr;
+    World*       world  = nullptr;
+    Map*         map    = nullptr;
+    EventQueue*  events = nullptr;   // ← вместо MessageLog*
     EntityId     player;
 };
 
@@ -28,10 +28,6 @@ public:
 };
 
 // ---- Движение с auto-attack ----
-//
-// Если в целевой клетке монстр — атакуем.
-// Если стена — не двигаемся, ход НЕ потрачен.
-// Если пусто — двигаемся, ход потрачен.
 class MoveCommand final : public Command
 {
 public:
@@ -39,7 +35,7 @@ public:
 
     bool execute(GameContext& ctx) override
     {
-        if (!ctx.world || !ctx.map) return false;
+        if (!ctx.world || !ctx.map || !ctx.events) return false;
         if (!ctx.world->isAlive(ctx.player)) return false;
 
         auto* ppos = ctx.world->get<Position>(ctx.player);
@@ -48,19 +44,12 @@ public:
         const int tx = ppos->x + dx_;
         const int ty = ppos->y + dy_;
 
-        // Есть монстр? Атакуем.
         if (auto target = monsterAt(*ctx.world, tx, ty); target)
         {
-            const std::string msg = dealDamage(*ctx.world, *target, 3);
-            if (ctx.log) ctx.log->push(msg);
-
-            if (auto* h = ctx.world->get<Health>(*target); h && h->isDead())
-                ctx.world->destroy(*target);
-
-            return true;   // ход потрачен (атака)
+            dealDamage(*ctx.world, *ctx.events, *target, ctx.player, 3);
+            return true;
         }
 
-        // Пусто/стена — tryMove сам разберётся.
         return tryMove(*ctx.world, *ctx.map, ctx.player, dx_, dy_);
     }
 
@@ -77,7 +66,7 @@ public:
 
     bool execute(GameContext& ctx) override
     {
-        if (!ctx.world || !ctx.map) return false;
+        if (!ctx.world || !ctx.map || !ctx.events) return false;
         if (!ctx.world->isAlive(ctx.player)) return false;
 
         auto* ppos = ctx.world->get<Position>(ctx.player);
@@ -87,14 +76,9 @@ public:
         const int ty = ppos->y + dy_;
 
         auto target = monsterAt(*ctx.world, tx, ty);
-        if (!target) return false;   // пусто — ход не потрачен
+        if (!target) return false;
 
-        const std::string msg = dealDamage(*ctx.world, *target, 3);
-        if (ctx.log) ctx.log->push(msg);
-
-        if (auto* h = ctx.world->get<Health>(*target); h && h->isDead())
-            ctx.world->destroy(*target);
-
+        dealDamage(*ctx.world, *ctx.events, *target, ctx.player, 3);
         return true;
     }
 
@@ -109,7 +93,8 @@ class WaitCommand final : public Command
 public:
     bool execute(GameContext& ctx) override
     {
-        if (ctx.log) ctx.log->push("Вы ждёте...");
+        if (ctx.events)
+            ctx.events->push(MessageEvent{"Вы ждёте..."});
         return true;
     }
 };

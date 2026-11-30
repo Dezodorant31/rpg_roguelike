@@ -3,12 +3,13 @@
 
 #include "ai/AggressiveBehavior.hpp"
 #include "ai/FleeBehavior.hpp"
+#include "systems/DeathSystem.hpp"
 #include "components/Health.hpp"
 #include "components/MonsterTag.hpp"
 #include "components/Position.hpp"
 #include "data/MonsterType.hpp"
 #include "ecs/World.hpp"
-#include "systems/MessageLog.hpp"
+#include "events/EventQueue.hpp"
 #include "world/Map.hpp"
 
 namespace
@@ -41,37 +42,39 @@ TEST_CASE("Aggressive: идёт к игроку")
     auto player  = makePlayer(w, 10, 5);
 
     MonsterType type;
-    type.id = "test"; type.behaviorId = "aggressive";
+    type.behaviorId = "aggressive";
     type.damage = 1; type.visionRange = 10;
 
+    EventQueue events;
     AggressiveBehavior behavior;
-    MessageLog log;
-    behavior.takeTurn(w, m, monster, player, type, log);
+    behavior.takeTurn(w, m, monster, player, type, events);
 
     auto* pos = w.get<Position>(monster);
-    CHECK(pos->x == 6);   // сдвинулся вправо
+    CHECK(pos->x == 6);
     CHECK(pos->y == 5);
+    CHECK(events.empty());   // движение — без событий
 }
 
-TEST_CASE("Aggressive: атакует в упор")
+TEST_CASE("Aggressive: атакует в упор и пушит DamageEvent")
 {
     World w;
     Map m(20, 20);
     m.fill(TileType::Floor);
 
     auto monster = makeMonster(w, 5, 5);
-    auto player  = makePlayer(w, 6, 5);   // сосед
+    auto player  = makePlayer(w, 6, 5);
 
     MonsterType type;
     type.behaviorId = "aggressive";
     type.damage = 2; type.visionRange = 10;
 
+    EventQueue events;
     AggressiveBehavior behavior;
-    MessageLog log;
-    behavior.takeTurn(w, m, monster, player, type, log);
+    behavior.takeTurn(w, m, monster, player, type, events);
 
     auto* hp = w.get<Health>(player);
-    CHECK(hp->current == 28);   // 30 - 2
+    CHECK(hp->current == 28);
+    CHECK(events.size() == 1);   // DamageEvent
 }
 
 TEST_CASE("Aggressive: не видит за пределами visionRange")
@@ -81,19 +84,20 @@ TEST_CASE("Aggressive: не видит за пределами visionRange")
     m.fill(TileType::Floor);
 
     auto monster = makeMonster(w, 0, 0);
-    auto player  = makePlayer(w, 20, 20);   // далеко
+    auto player  = makePlayer(w, 20, 20);
 
     MonsterType type;
     type.behaviorId = "aggressive";
     type.visionRange = 5;
 
+    EventQueue events;
     AggressiveBehavior behavior;
-    MessageLog log;
-    behavior.takeTurn(w, m, monster, player, type, log);
+    behavior.takeTurn(w, m, monster, player, type, events);
 
     auto* pos = w.get<Position>(monster);
-    CHECK(pos->x == 0);   // не сдвинулся
+    CHECK(pos->x == 0);
     CHECK(pos->y == 0);
+    CHECK(events.empty());
 }
 
 TEST_CASE("Flee: убегает от игрока")
@@ -103,17 +107,34 @@ TEST_CASE("Flee: убегает от игрока")
     m.fill(TileType::Floor);
 
     auto monster = makeMonster(w, 5, 5);
-    auto player  = makePlayer(w, 7, 5);   // справа
+    auto player  = makePlayer(w, 7, 5);
 
     MonsterType type;
     type.behaviorId = "flee";
     type.visionRange = 5;
 
+    EventQueue events;
     FleeBehavior behavior;
-    MessageLog log;
-    behavior.takeTurn(w, m, monster, player, type, log);
+    behavior.takeTurn(w, m, monster, player, type, events);
 
     auto* pos = w.get<Position>(monster);
-    CHECK(pos->x == 4);   // сдвинулся ВЛЕВО (от игрока)
+    CHECK(pos->x == 4);
     CHECK(pos->y == 5);
+    CHECK(events.empty());
+}
+
+TEST_CASE("DeathSystem: удаляет мёртвого монстра")
+{
+    World w;
+    auto e = w.create();
+    w.add<MonsterTag>(e);
+
+    EventQueue events;
+    DeathSystem death(w);
+    events.subscribe([&death](const Event& ev) { death.handle(ev); });
+
+    events.push(DeathEvent{e, "Гоблин"});
+    events.dispatch();
+
+    CHECK_FALSE(w.isAlive(e));
 }

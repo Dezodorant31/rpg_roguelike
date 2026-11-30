@@ -9,20 +9,13 @@
 
 #include <cstdlib>
 
-// ---------------------------------------------------------------------------
-// AggressiveBehavior — идёт к игроку, атакует в упор.
-//
-// Это ровно то, что делал старый enemyTakeTurn, но теперь:
-//   - урон берётся из MonsterType (goblin.damage = 2, rat.damage = 1);
-//   - есть visionRange: если игрок дальше — монстр стоит (не «телепат»).
-// ---------------------------------------------------------------------------
 class AggressiveBehavior final : public Behavior
 {
 public:
     void takeTurn(World& world, Map& map,
                   EntityId self, EntityId player,
                   const MonsterType& type,
-                  MessageLog& log) const override
+                  EventQueue& events) const override
     {
         if (!world.isAlive(self) || !world.isAlive(player)) return;
 
@@ -35,18 +28,14 @@ public:
         const int adx = std::abs(dx);
         const int ady = std::abs(dy);
 
-        // Игрок слишком далеко — не замечаем.
         if (adx + ady > type.visionRange) return;
 
-        // В упор — атакуем.
         if (adx + ady == 1)
         {
-            const std::string msg = dealDamage(world, player, type.damage);
-            if (!msg.empty()) log.push(msg);
+            dealDamage(world, events, player, self, type.damage);
             return;
         }
 
-        // Идём к игроку.
         const int stepX = (dx > 0) - (dx < 0);
         const int stepY = (dy > 0) - (dy < 0);
 

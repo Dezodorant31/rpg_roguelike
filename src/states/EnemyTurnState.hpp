@@ -24,7 +24,7 @@ public:
     GameState* update(GameContext& ctx) override
     {
         assert(next_ && "EnemyTurnState::next_ not set");
-        if (!ctx.world || !ctx.map || !ctx.log) return next_;
+        if (!ctx.world || !ctx.map || !ctx.events) return next_;
 
         std::vector<EntityId> monsters;
         for (auto [id, tag] : ctx.world->view<MonsterTag>())
@@ -33,7 +33,8 @@ public:
         for (EntityId m : monsters)
         {
             if (!ctx.world->isAlive(m)) continue;
-            enemyTakeTurn(*ctx.world, *ctx.map, m, ctx.player, behaviors_, *ctx.log);
+            enemyTakeTurn(*ctx.world, *ctx.map, m, ctx.player,
+                          behaviors_, *ctx.events);
 
             if (!ctx.world->isAlive(ctx.player))
                 break;

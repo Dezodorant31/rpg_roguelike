@@ -15,19 +15,21 @@
 #include "core/GameLoop.hpp"
 #include "data/MonsterTypeRegistry.hpp"
 #include "ecs/World.hpp"
+#include "events/EventQueue.hpp"
 #include "input/InputHandler.hpp"
 #include "states/EnemyTurnState.hpp"
 #include "states/GameOverState.hpp"
 #include "states/PlayerTurnState.hpp"
+#include "systems/DeathSystem.hpp"
 #include "systems/FOVSystem.hpp"
 #include "systems/HudSystem.hpp"
 #include "systems/MessageLog.hpp"
+#include "systems/MessageLogSystem.hpp"
 #include "systems/RenderSystem.hpp"
 #include "world/BSPDungeonBuilder.hpp"
 #include "world/DungeonDirector.hpp"
 #include "world/Map.hpp"
 
-// Спавн монстров в случайных комнатах. Тип берётся из реестра.
 static void spawnMonsters(World& world, const Dungeon& dungeon,
                           const MonsterTypeRegistry& typeRegistry,
                           std::mt19937& rng)
@@ -54,15 +56,10 @@ static void spawnMonsters(World& world, const Dungeon& dungeon,
         world.add<MonsterTypeRef>(id, MonsterTypeRef{type});
     };
 
-    // Гоблины
     for (int i = 0; i < countDist(rng); ++i)
         spawnAt(dungeon.rooms[roomDist(rng)], "goblin");
-
-    // Крысы
     for (int i = 0; i < countDist(rng); ++i)
         spawnAt(dungeon.rooms[roomDist(rng)], "rat");
-
-    // Орк — один
     spawnAt(dungeon.rooms[roomDist(rng)], "orc");
 }
 
@@ -80,7 +77,6 @@ int main()
     );
     window.setFramerateLimit(60);
 
-    // ---------- Шрифт ----------
     sf::Font font;
     if (!font.openFromFile("assets/fonts/main.ttf"))
     {
@@ -88,11 +84,9 @@ int main()
         return 1;
     }
 
-    // ---------- Реестры типов и поведений ----------
     MonsterTypeRegistry typeRegistry("assets/data/monsters.json");
     BehaviorRegistry    behaviorRegistry;
 
-    // ---------- Генерация подземелья ----------
     const std::uint32_t seed = static_cast<std::uint32_t>(std::random_device{}());
     std::println("Seed: {}", seed);
 
@@ -111,9 +105,8 @@ int main()
     std::println("Спавн игрока: ({}, {})",
                  dungeon.playerSpawnX, dungeon.playerSpawnY);
 
-    std::mt19937 rng(seed + 1);   // отдельный RNG для спавна
+    std::mt19937 rng(seed + 1);
 
-    // ---------- ECS ----------
     World world;
 
     const EntityId player = world.create();
@@ -125,6 +118,14 @@ int main()
 
     spawnMonsters(world, dungeon, typeRegistry, rng);
 
+    // ---------- События ----------
+    EventQueue events;
+    MessageLog log;
+    MessageLogSystem logSystem{log};
+    DeathSystem      deathSystem{world};
+    events.subscribe([&logSystem](const Event& e) { logSystem.handle(e); });
+    events.subscribe([&deathSystem](const Event& e) { deathSystem.handle(e); });
+
     // ---------- Состояния ----------
     GameOverState   gameOver;
     EnemyTurnState  enemyTurn{behaviorRegistry};
@@ -133,9 +134,8 @@ int main()
 
     GameState* current = &playerTurn;
 
-    // ---------- Системы и контекст ----------
-    MessageLog log;
-    GameContext ctx{ &world, &dungeon.map, &log, player };
+    // ---------- Контекст и системы ----------
+    GameContext ctx{ &world, &dungeon.map, &events, player };
     InputHandler input;
     RenderSystem renderer(kTileSize);
     HudSystem hud(font);
@@ -143,11 +143,9 @@ int main()
 
     log.push("Добро пожаловать в подземелье!");
 
-    // ---------- Начальный FOV ----------
     static int lastPlayerX = std::numeric_limits<int>::min();
     static int lastPlayerY = std::numeric_limits<int>::min();
 
-    // ---------- Игровой цикл ----------
     while (window.isOpen())
     {
         while (const std::optional event = window.pollEvent())
@@ -172,6 +170,11 @@ int main()
         if (GameState* next = current->update(ctx); next != nullptr && next != current)
             current = next;
 
+        // ---------- Разослать события ----------
+        events.dispatch();
+
+        // Смерть игрока — через события (DeathSystem удалил бы, но игрок
+        // не должен удаляться: GameOverState просто перестаёт пускать ввод).
         if (auto* hp = world.get<Health>(player); hp && hp->isDead())
         {
             if (current != &gameOver)
@@ -181,7 +184,6 @@ int main()
             }
         }
 
-        // ---------- FOV: пересчёт только при сдвиге игрока (Dirty Flag) ----------
         if (auto* ppos = world.get<Position>(player))
         {
             if (ppos->x != lastPlayerX || ppos->y != lastPlayerY)
@@ -192,7 +194,6 @@ int main()
             }
         }
 
-        // ---------- Камера ----------
         float camX = 0.f, camY = 0.f;
         if (auto* ppos = world.get<Position>(player))
         {
@@ -208,7 +209,6 @@ int main()
         camX = std::clamp(camX, 0.f, std::max(0.f, maxCamX));
         camY = std::clamp(camY, 0.f, std::max(0.f, maxCamY));
 
-        // ---------- Рендер ----------
         window.clear(sf::Color(10, 10, 15));
         renderer.drawMap(window, dungeon.map, camX, camY);
         renderer.drawEntities(window, world, dungeon.map, camX, camY);
