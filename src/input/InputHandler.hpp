@@ -28,11 +28,17 @@ public:
 
         // Ожидание
         bindings_[sf::Keyboard::Key::Space] = [] { return std::make_unique<WaitCommand>(); };
+
+        // Подбор
+        bindings_[sf::Keyboard::Key::G] = [] { return std::make_unique<PickupCommand>(); };
+
+        // Использование предметов из инвентаря (слоты 1, 2, 3 → индексы 0, 1, 2)
+        bindings_[sf::Keyboard::Key::Num1] = [] { return std::make_unique<UseItemCommand>(0); };
+        bindings_[sf::Keyboard::Key::Num2] = [] { return std::make_unique<UseItemCommand>(1); };
+        bindings_[sf::Keyboard::Key::Num3] = [] { return std::make_unique<UseItemCommand>(2); };
     }
 
     // Создать команду по клавише. Возвращает nullptr, если клавиша не смаплена.
-    // В отличие от handleEvent, не выполняет — отдаёт команду наружу,
-    // чтобы GameState решил, принимать ли её.
     [[nodiscard]] std::unique_ptr<Command> makeCommand(const sf::Event& event) const
     {
         if (const auto* key = event.getIf<sf::Event::KeyPressed>())

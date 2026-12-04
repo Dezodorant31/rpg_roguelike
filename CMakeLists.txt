@@ -28,7 +28,7 @@ function(apply_common_flags target)
     target_include_directories(${target} PRIVATE
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/third_party/doctest
-        ${CMAKE_SOURCE_DIR}/json-develop/single_include   # ← nlohmann/json
+        ${CMAKE_SOURCE_DIR}/json-develop/single_include
     )
 
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -52,6 +52,7 @@ add_executable(rpg_roguelike
     src/main.cpp
     src/world/Map.cpp
     src/world/BSPDungeonBuilder.cpp
+    src/abilities/Ability.cpp
 )
 target_link_libraries(rpg_roguelike PRIVATE
     SFML::Graphics
@@ -104,3 +105,13 @@ add_executable(test_ai
 target_link_libraries(test_ai PRIVATE SFML::System)
 apply_common_flags(test_ai)
 add_test(NAME AITests COMMAND test_ai)
+
+# ---- Abilities ----
+add_executable(test_abilities
+    tests/test_abilities.cpp
+    src/world/Map.cpp
+    src/abilities/Ability.cpp
+)
+target_link_libraries(test_abilities PRIVATE SFML::System)
+apply_common_flags(test_abilities)
+add_test(NAME AbilityTests COMMAND test_abilities)

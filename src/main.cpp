@@ -4,8 +4,11 @@
 #include <limits>
 #include <random>
 
+#include "abilities/AbilityRegistry.hpp"
 #include "ai/BehaviorRegistry.hpp"
 #include "components/Health.hpp"
+#include "components/Inventory.hpp"
+#include "components/ItemTypeRef.hpp"
 #include "components/MonsterTag.hpp"
 #include "components/MonsterTypeRef.hpp"
 #include "components/Name.hpp"
@@ -13,6 +16,7 @@
 #include "components/Position.hpp"
 #include "components/Renderable.hpp"
 #include "core/GameLoop.hpp"
+#include "data/ItemTypeRegistry.hpp"
 #include "data/MonsterTypeRegistry.hpp"
 #include "ecs/World.hpp"
 #include "events/EventQueue.hpp"
@@ -63,6 +67,35 @@ static void spawnMonsters(World& world, const Dungeon& dungeon,
     spawnAt(dungeon.rooms[roomDist(rng)], "orc");
 }
 
+static void spawnItems(World& world, const Dungeon& dungeon,
+                       const ItemTypeRegistry& typeRegistry,
+                       std::mt19937& rng)
+{
+    if (dungeon.rooms.size() < 2) return;
+
+    std::uniform_int_distribution<std::size_t> roomDist(1, dungeon.rooms.size() - 1);
+
+    auto spawnAt = [&](const Room& room, const std::string& typeId)
+    {
+        const ItemType* type = typeRegistry.find(typeId);
+        if (!type) return;
+
+        int x, y;
+        if (!room.randomPoint(rng, x, y)) return;
+
+        const EntityId id = world.create();
+        world.add<Name>(id, type->name);
+        world.add<Position>(id, Position{x, y});
+        world.add<Renderable>(id, Renderable{type->color, type->sizeRatio});
+        world.add<ItemTypeRef>(id, ItemTypeRef{type});
+    };
+
+    spawnAt(dungeon.rooms[roomDist(rng)], "healing_potion");
+    spawnAt(dungeon.rooms[roomDist(rng)], "healing_potion");
+    spawnAt(dungeon.rooms[roomDist(rng)], "sword");
+    spawnAt(dungeon.rooms[roomDist(rng)], "teleport_scroll");
+}
+
 int main()
 {
     constexpr int kTileSize  = 32;
@@ -85,7 +118,9 @@ int main()
     }
 
     MonsterTypeRegistry typeRegistry("assets/data/monsters.json");
+    ItemTypeRegistry    itemTypeRegistry("assets/data/items.json");
     BehaviorRegistry    behaviorRegistry;
+    AbilityRegistry     abilityRegistry;
 
     const std::uint32_t seed = static_cast<std::uint32_t>(std::random_device{}());
     std::println("Seed: {}", seed);
@@ -117,6 +152,7 @@ int main()
     world.add<Health>(player, Health{30, 30});
 
     spawnMonsters(world, dungeon, typeRegistry, rng);
+    spawnItems(world, dungeon, itemTypeRegistry, rng);
 
     // ---------- События ----------
     EventQueue events;
@@ -134,8 +170,8 @@ int main()
 
     GameState* current = &playerTurn;
 
-    // ---------- Контекст и системы ----------
-    GameContext ctx{ &world, &dungeon.map, &events, player };
+    // ---------- Контекст ----------
+    GameContext ctx{ &world, &dungeon.map, &events, &abilityRegistry, player };
     InputHandler input;
     RenderSystem renderer(kTileSize);
     HudSystem hud(font);
@@ -170,11 +206,8 @@ int main()
         if (GameState* next = current->update(ctx); next != nullptr && next != current)
             current = next;
 
-        // ---------- Разослать события ----------
         events.dispatch();
 
-        // Смерть игрока — через события (DeathSystem удалил бы, но игрок
-        // не должен удаляться: GameOverState просто перестаёт пускать ввод).
         if (auto* hp = world.get<Health>(player); hp && hp->isDead())
         {
             if (current != &gameOver)
