@@ -21,6 +21,8 @@
 #include "ecs/World.hpp"
 #include "events/EventQueue.hpp"
 #include "input/InputHandler.hpp"
+#include "save/GameSnapshot.hpp"
+#include "save/SaveSystem.hpp"
 #include "states/EnemyTurnState.hpp"
 #include "states/GameOverState.hpp"
 #include "states/PlayerTurnState.hpp"
@@ -122,7 +124,7 @@ int main()
     BehaviorRegistry    behaviorRegistry;
     AbilityRegistry     abilityRegistry;
 
-    const std::uint32_t seed = static_cast<std::uint32_t>(std::random_device{}());
+    std::uint32_t seed = static_cast<std::uint32_t>(std::random_device{}());
     std::println("Seed: {}", seed);
 
     DungeonDirector director;
@@ -144,7 +146,7 @@ int main()
 
     World world;
 
-    const EntityId player = world.create();
+    EntityId player = world.create();   // не const — пересоздаётся при load
     world.add<PlayerTag>(player);
     world.add<Name>(player, "Вы");
     world.add<Position>(player, Position{dungeon.playerSpawnX, dungeon.playerSpawnY});
@@ -154,7 +156,6 @@ int main()
     spawnMonsters(world, dungeon, typeRegistry, rng);
     spawnItems(world, dungeon, itemTypeRegistry, rng);
 
-    // ---------- События ----------
     EventQueue events;
     MessageLog log;
     MessageLogSystem logSystem{log};
@@ -162,7 +163,6 @@ int main()
     events.subscribe([&logSystem](const Event& e) { logSystem.handle(e); });
     events.subscribe([&deathSystem](const Event& e) { deathSystem.handle(e); });
 
-    // ---------- Состояния ----------
     GameOverState   gameOver;
     EnemyTurnState  enemyTurn{behaviorRegistry};
     PlayerTurnState playerTurn{ &enemyTurn };
@@ -170,7 +170,6 @@ int main()
 
     GameState* current = &playerTurn;
 
-    // ---------- Контекст ----------
     GameContext ctx{ &world, &dungeon.map, &events, &abilityRegistry, player };
     InputHandler input;
     RenderSystem renderer(kTileSize);
@@ -192,6 +191,44 @@ int main()
                 key && key->code == sf::Keyboard::Key::Escape)
             {
                 window.close(); continue;
+            }
+
+            // ---- Системные клавиши (не тратят ход) ----
+            if (const auto* key = event->getIf<sf::Event::KeyPressed>())
+            {
+                if (key->code == sf::Keyboard::Key::F5)
+                {
+                    GameMemento m = capture(world, player, dungeon.map, seed);
+                    if (SaveSystem::save("save.json", m))
+                        log.push("Игра сохранена");
+                    else
+                        log.push("Ошибка сохранения");
+                    continue;
+                }
+                if (key->code == sf::Keyboard::Key::F9)
+                {
+                    if (auto m = SaveSystem::load("save.json"))
+                    {
+                        auto dOpt = director.build("bsp", m->seed,
+                                                   kMapWidth, kMapHeight);
+                        if (dOpt)
+                        {
+                            dungeon = std::move(*dOpt);
+                            seed = m->seed;
+                            player = restore(world, dungeon.map, *m,
+                                             typeRegistry, itemTypeRegistry);
+                            ctx.player = player;
+                            lastPlayerX = std::numeric_limits<int>::min();
+                            lastPlayerY = std::numeric_limits<int>::min();
+                            log.push("Игра загружена");
+                        }
+                        else
+                            log.push("Ошибка загрузки: генерация");
+                    }
+                    else
+                        log.push("Ошибка загрузки");
+                    continue;
+                }
             }
 
             auto cmd = input.makeCommand(*event);

@@ -115,3 +115,11 @@ add_executable(test_abilities
 target_link_libraries(test_abilities PRIVATE SFML::System)
 apply_common_flags(test_abilities)
 add_test(NAME AbilityTests COMMAND test_abilities)
+
+add_executable(test_save
+    tests/test_save.cpp
+    src/world/Map.cpp
+)
+target_link_libraries(test_save PRIVATE SFML::System)
+apply_common_flags(test_save)
+add_test(NAME SaveTests COMMAND test_save)
